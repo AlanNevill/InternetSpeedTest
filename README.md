@@ -202,7 +202,7 @@ Views:
 Logs are written to:
 
 - **Console**: Real-time output during execution
-- **File**: `E:\\Logs\\BEELINK-1\\InternetSpeedTest-{date}.log`
+- **File**: `C:\\Logs\\InternetSpeedTest\\InternetSpeedTest-{date}.log`
 - **Retention**: 7 files, 4MB each, daily rotation
 
 ### Cloudflare Test Logging

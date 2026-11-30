@@ -98,11 +98,9 @@ protecting.
 
 ## Logging
 
-Serilog to console plus `E:\Logs\BEELINK-1\InternetSpeedTest-.log` — 4 MiB roll, daily, **7 retained**.
+Serilog to console plus `C:\Logs\InternetSpeedTest\InternetSpeedTest-.log` — 4 MiB roll, daily, **7 retained**.
 
-> **The machine name is hard-coded into that path.** Run this on any machine other than BEELINK-1 and the
-> logs still land under `E:\Logs\BEELINK-1\`. Unlike FinRite and EmailerService, nothing derives the
-> folder from `Environment.MachineName`.
+> The path is local (`C:\Logs` on every machine), so PcMaintenance's nightly log review picks it up.
 
 ## Deployment
 
