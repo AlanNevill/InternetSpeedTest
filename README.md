@@ -181,7 +181,7 @@ Results are stored in the `dbo.InternetSpeed` table of the **`InternetSpeedTest`
 | PingLow           | real          | Lowest ping (ms)                                                  |
 | ResultUrl         | varchar(2048) | Speedtest.net URL or Cloudflare description                       |
 | ResultJson        | varchar(max)  | Complete JSON response                                            |
-| DownloadOk        | bit, null     | 1 = download good, 0 = failed. NULL = row predates this column    |
+| DownloadOk        | bit, null     | 1 = download good, 0 = failed or under-read. NULL = legacy row    |
 | UploadOk          | bit, null     | 1 = upload good, 0 = failed or under-read. NULL = legacy row      |
 | UploadErrors      | int, null     | Failed upload requests during the test (including retried ones)   |
 | DayNum, HourOfDay, SmallDate | computed | Derived from `ResultDateTime`; `SmallDate` is `yyyy-MM-dd`  |
@@ -255,8 +255,12 @@ Since 1.0.12:
   warnings, and the request is retried.
 - `Upload completed: ... (N request errors)` shows how many requests failed in that run, and the same count is
   stored in `UploadErrors`.
-- A run is only marked `UploadOk = 0` (speed stored as NULL) if a connection gave up after 5 consecutive
-  failures, or nothing uploaded at all. The log then shows `Upload test FAILED`.
+- A run is marked `UploadOk = 0` (speed stored as NULL) if a connection gave up after 5 consecutive failures
+  or nothing uploaded at all (log: `Upload test FAILED`), or, since 1.0.16, if a connection stalled (log:
+  `Upload test stalled`). A stall is a request taking 3s or more, or still hanging at the hard stop.
+- Since 1.0.16 download is judged the same way (`DownloadOk = 0`): a read taking 3s or more, a stream still
+  hanging at the hard stop, or a stream that breaks off.
+- The discarded figure is still in `ResultJson`.
 - A normal run is about 20-23s for the upload. Anything much longer in the logs predates the fix.
 
 Rows before 2026-11-07 that were hit by the stall are not flagged, except those on 2026-11-07 that were

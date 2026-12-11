@@ -34,6 +34,9 @@ public class CloudflareSpeedTestService(
     private const int UploadRequestTimeoutSeconds = 10;
     private const int PhaseGraceSeconds = 3;
     private const int MaxConsecutiveUploadErrors = 5;
+    // A request or read that takes this long counts as a stall. The idle time stays in the elapsed time, so
+    // the speed under-reads and the phase is recorded as failed.
+    private const int StallSeconds = 3;
 
     private static HttpClient CreateHttpClient(IConfiguration configuration)
     {
@@ -127,6 +130,13 @@ public class CloudflareSpeedTestService(
         }
 
         var mbps = phase.Bandwidth / 1_000_000.0 * 8;
+        if ( phase.Stalled )
+        {
+            // A warning, not an error: stalls are routine on /__up and the run is already excluded from averages.
+            logger.LogWarning( "{Phase} test stalled ({Errors} request errors); recorded as failed, {Speed:F2} Mbps discarded",
+                name, phase.Errors, mbps );
+            return phase;
+        }
         if ( !phase.Ok )
         {
             logger.LogError( "{Phase} test FAILED ({Errors} request errors); recorded as failed, {Speed:F2} Mbps discarded",
@@ -255,7 +265,8 @@ public class CloudflareSpeedTestService(
         testStopwatch.Stop();
 
         // Sum up bytes transferred from all connections
-        long totalBytesTransferred = completedTasks.Sum();
+        long totalBytesTransferred = completedTasks.Sum( r => r.Bytes );
+        bool anyStalled = completedTasks.Any( r => r.Stalled );
 
         var totalSpeed = totalBytesTransferred / testStopwatch.Elapsed.TotalSeconds;
 
@@ -265,43 +276,64 @@ public class CloudflareSpeedTestService(
         return new CloudflareSpeedResult
         {
             Bandwidth = (long)totalSpeed,
-            Ok = totalBytesTransferred > 0
+            Ok = totalBytesTransferred > 0 && !anyStalled,
+            Stalled = totalBytesTransferred > 0 && anyStalled
         };
     }
 
-    private async Task<long> DownloadStreamAsync(int connectionId, long maxBytes, Stopwatch testStopwatch, CancellationToken cancellationToken)
+    private readonly record struct DownloadStreamResult(long Bytes, bool Stalled);
+
+    private async Task<DownloadStreamResult> DownloadStreamAsync(int connectionId, long maxBytes, Stopwatch testStopwatch, CancellationToken cancellationToken)
     {
         var totalBytesRead = 0L;
         var buffer = new byte[BufferSize];
+        var stalled = false;
 
         try
         {
             var requestUri = $"{DownloadUrl}?bytes={maxBytes}&connection={connectionId}";
+            var started = Stopwatch.GetTimestamp();
             using var response = await _httpClient.GetAsync( requestUri, HttpCompletionOption.ResponseHeadersRead, cancellationToken );
+            stalled = IsStall( started );
 
             if ( !response.IsSuccessStatusCode )
             {
                 logger.LogError( "Connection {ConnectionId}: HTTP {StatusCode}", connectionId, response.StatusCode );
-                return 0;
+                return new DownloadStreamResult( 0, Stalled: true );
             }
 
             using var stream = await response.Content.ReadAsStreamAsync( cancellationToken );
 
             while ( testStopwatch.Elapsed.TotalSeconds < _testDurationSeconds && !cancellationToken.IsCancellationRequested )
             {
+                var readStarted = Stopwatch.GetTimestamp();
                 var bytesRead = await stream.ReadAsync( buffer, 0, buffer.Length, cancellationToken );
+                stalled |= IsStall( readStarted );
                 if ( bytesRead == 0 ) break;
 
                 totalBytesRead += bytesRead;
             }
+
+            if ( stalled )
+            {
+                logger.LogWarning( "Download stream {ConnectionId} stalled for {Seconds}s or more", connectionId, StallSeconds );
+            }
+        }
+        catch ( OperationCanceledException ) when ( cancellationToken.IsCancellationRequested )
+        {
+            stalled = true;
+            logger.LogWarning( "Download stream {ConnectionId} was still stalled at the hard stop after {Bytes} bytes", connectionId, totalBytesRead );
         }
         catch ( Exception ex )
         {
+            stalled = true;
             logger.LogWarning( ex, "Download stream {ConnectionId} failed after {Bytes} bytes", connectionId, totalBytesRead );
         }
 
-        return totalBytesRead;
+        return new DownloadStreamResult( totalBytesRead, stalled );
     }
+
+    private static bool IsStall(long startTimestamp) => Stopwatch.GetElapsedTime( startTimestamp ).TotalSeconds >= StallSeconds;
 
     private async Task<CloudflareSpeedResult> MeasureUploadAsync(CancellationToken cancellationToken)
     {
@@ -329,6 +361,7 @@ public class CloudflareSpeedTestService(
         long totalBytesTransferred = streams.Sum( r => r.Bytes );
         int totalErrors = streams.Sum( r => r.Errors );
         bool anyGaveUp = streams.Any( r => r.GaveUp );
+        bool anyStalled = streams.Any( r => r.Stalled );
 
         var totalSpeed = totalBytesTransferred / testStopwatch.Elapsed.TotalSeconds;
 
@@ -339,18 +372,20 @@ public class CloudflareSpeedTestService(
         {
             Bandwidth = (long)totalSpeed,
             Errors = totalErrors,
-            // A connection that gave up ran for only part of the window, so the figure under-reads.
-            Ok = totalBytesTransferred > 0 && !anyGaveUp
+            // A connection that gave up or stalled was idle for part of the window, so the figure under-reads.
+            Ok = totalBytesTransferred > 0 && !anyGaveUp && !anyStalled,
+            Stalled = totalBytesTransferred > 0 && !anyGaveUp && anyStalled
         };
     }
 
-    private readonly record struct UploadStreamResult(long Bytes, int Errors, bool GaveUp);
+    private readonly record struct UploadStreamResult(long Bytes, int Errors, bool GaveUp, bool Stalled);
 
     private async Task<UploadStreamResult> UploadStreamAsync(int connectionId, Stopwatch testStopwatch, CancellationToken phaseToken)
     {
         var totalBytesUploaded = 0L;
         var errors = 0;
         var consecutiveErrors = 0;
+        var stalled = false;
         var chunkSize = BufferSize; // 1MB chunks
 
         while ( testStopwatch.Elapsed.TotalSeconds < _testDurationSeconds && !phaseToken.IsCancellationRequested )
@@ -366,9 +401,11 @@ public class CloudflareSpeedTestService(
             using var requestCts = CancellationTokenSource.CreateLinkedTokenSource( phaseToken );
             requestCts.CancelAfter( TimeSpan.FromSeconds( UploadRequestTimeoutSeconds ) );
 
+            var started = Stopwatch.GetTimestamp();
             try
             {
                 using var response = await _httpClient.PostAsync( UploadUrl, content, requestCts.Token );
+                stalled |= IsStall( started );
 
                 if ( response.IsSuccessStatusCode )
                 {
@@ -381,7 +418,10 @@ public class CloudflareSpeedTestService(
             }
             catch ( OperationCanceledException ) when ( phaseToken.IsCancellationRequested )
             {
-                break; // phase over - an unfinished chunk is simply not counted
+                // Phase over. The chunk started before the test duration ended, so it has hung for the grace period.
+                stalled = true;
+                logger.LogWarning( "Upload connection {ConnectionId} was still stalled at the hard stop", connectionId );
+                break;
             }
             catch ( OperationCanceledException )
             {
@@ -392,11 +432,12 @@ public class CloudflareSpeedTestService(
                 logger.LogWarning( ex, "Upload chunk threw for ConnectionId: {ConnectionId} after {Bytes} bytes", connectionId, totalBytesUploaded );
             }
 
+            stalled |= IsStall( started ); // a timed-out or slow-to-fail request
             errors++;
             if ( ++consecutiveErrors >= MaxConsecutiveUploadErrors )
             {
                 logger.LogError( "Upload connection {ConnectionId} gave up after {Consecutive} consecutive errors", connectionId, consecutiveErrors );
-                return new UploadStreamResult( totalBytesUploaded, errors, GaveUp: true );
+                return new UploadStreamResult( totalBytesUploaded, errors, GaveUp: true, stalled );
             }
 
             try
@@ -409,7 +450,7 @@ public class CloudflareSpeedTestService(
             }
         }
 
-        return new UploadStreamResult( totalBytesUploaded, errors, GaveUp: false );
+        return new UploadStreamResult( totalBytesUploaded, errors, GaveUp: false, stalled );
     }
 
     private async Task WarmupConnectionsAsync(bool isDownload, CancellationToken cancellationToken)
@@ -594,6 +635,9 @@ public class CloudflareSpeedResult
 
     /// <summary>False if the measurement failed or is known to under-read; the figure must not be trusted.</summary>
     public bool Ok { get; set; }
+
+    /// <summary>True if the figure under-reads because a connection stalled or broke off.</summary>
+    public bool Stalled { get; set; }
 
     /// <summary>Failed requests during the measurement (including ones that were retried).</summary>
     public int Errors { get; set; }
