@@ -261,6 +261,10 @@ Since 1.0.12:
 - Since 1.0.16 download is judged the same way (`DownloadOk = 0`): a read taking 3s or more, a stream still
   hanging at the hard stop, or a stream that breaks off.
 - The discarded figure is still in `ResultJson`.
+- Since 1.0.17 every stall is explained in the log, so `Upload test stalled (0 request errors)` always has a
+  cause above it: `Upload request took 4.2s (threshold 3s) for ConnectionId: 2 ... test at 11.0s` (a slow request
+  that did succeed), `Upload chunk timed out after 10s`, `... was still stalled at the hard stop`, or for
+  download `Download stream N stalled: longest wait 4.2s ... test at 11.0s`.
 - A normal run is about 20-23s for the upload. Anything much longer in the logs predates the fix.
 
 Rows before 2026-11-07 that were hit by the stall are not flagged, except those on 2026-11-07 that were

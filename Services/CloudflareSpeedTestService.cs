@@ -288,13 +288,15 @@ public class CloudflareSpeedTestService(
         var totalBytesRead = 0L;
         var buffer = new byte[BufferSize];
         var stalled = false;
+        var longestWait = 0.0; // longest single wait for headers or data, so a stall can be sized from the log
 
         try
         {
             var requestUri = $"{DownloadUrl}?bytes={maxBytes}&connection={connectionId}";
             var started = Stopwatch.GetTimestamp();
             using var response = await _httpClient.GetAsync( requestUri, HttpCompletionOption.ResponseHeadersRead, cancellationToken );
-            stalled = IsStall( started );
+            longestWait = SecondsSince( started );
+            stalled = longestWait >= StallSeconds;
 
             if ( !response.IsSuccessStatusCode )
             {
@@ -308,7 +310,9 @@ public class CloudflareSpeedTestService(
             {
                 var readStarted = Stopwatch.GetTimestamp();
                 var bytesRead = await stream.ReadAsync( buffer, 0, buffer.Length, cancellationToken );
-                stalled |= IsStall( readStarted );
+                var wait = SecondsSince( readStarted );
+                if ( wait > longestWait ) longestWait = wait;
+                stalled |= wait >= StallSeconds;
                 if ( bytesRead == 0 ) break;
 
                 totalBytesRead += bytesRead;
@@ -316,7 +320,8 @@ public class CloudflareSpeedTestService(
 
             if ( stalled )
             {
-                logger.LogWarning( "Download stream {ConnectionId} stalled for {Seconds}s or more", connectionId, StallSeconds );
+                logger.LogWarning( "Download stream {ConnectionId} stalled: longest wait {Longest:F1}s (threshold {Threshold}s), test at {Elapsed:F1}s",
+                    connectionId, longestWait, StallSeconds, testStopwatch.Elapsed.TotalSeconds );
             }
         }
         catch ( OperationCanceledException ) when ( cancellationToken.IsCancellationRequested )
@@ -333,7 +338,9 @@ public class CloudflareSpeedTestService(
         return new DownloadStreamResult( totalBytesRead, stalled );
     }
 
-    private static bool IsStall(long startTimestamp) => Stopwatch.GetElapsedTime( startTimestamp ).TotalSeconds >= StallSeconds;
+    private static double SecondsSince(long startTimestamp) => Stopwatch.GetElapsedTime( startTimestamp ).TotalSeconds;
+
+    private static bool IsStall(long startTimestamp) => SecondsSince( startTimestamp ) >= StallSeconds;
 
     private async Task<CloudflareSpeedResult> MeasureUploadAsync(CancellationToken cancellationToken)
     {
@@ -405,7 +412,14 @@ public class CloudflareSpeedTestService(
             try
             {
                 using var response = await _httpClient.PostAsync( UploadUrl, content, requestCts.Token );
-                stalled |= IsStall( started );
+                var took = SecondsSince( started );
+                if ( took >= StallSeconds )
+                {
+                    // Slow but answered: this alone fails the run, so say so (a bare "0 request errors" is otherwise unexplained).
+                    stalled = true;
+                    logger.LogWarning( "Upload request took {Seconds:F1}s (threshold {Threshold}s) for ConnectionId: {ConnectionId}, HTTP {StatusCode}, test at {Elapsed:F1}s",
+                        took, StallSeconds, connectionId, (int)response.StatusCode, testStopwatch.Elapsed.TotalSeconds );
+                }
 
                 if ( response.IsSuccessStatusCode )
                 {
@@ -429,7 +443,7 @@ public class CloudflareSpeedTestService(
             }
             catch ( Exception ex )
             {
-                logger.LogWarning( ex, "Upload chunk threw for ConnectionId: {ConnectionId} after {Bytes} bytes", connectionId, totalBytesUploaded );
+                logger.LogWarning( ex, "Upload chunk threw for ConnectionId: {ConnectionId} after {Bytes} bytes and {Seconds:F1}s", connectionId, totalBytesUploaded, SecondsSince( started ) );
             }
 
             stalled |= IsStall( started ); // a timed-out or slow-to-fail request
