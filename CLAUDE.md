@@ -84,7 +84,12 @@ than mid-send.
 Cloudflare's `/__up` endpoint intermittently stalls and returns 502 (15 of 24 runs on 2026-11-06). Previously one
 stalled request stretched the upload phase to ~65s, and bytes/elapsed stored a falsely low figure as a good result.
 Now `RunSpeedTestAsync` runs each phase separately; upload requests have a 10s timeout and are retried, and the
-phase is hard-stopped 3s after `TestDurationSeconds`. Outcomes are stored on `InternetSpeed`: `DownloadOk`,
+phase is hard-stopped 3s after `TestDurationSeconds`.
+
+Since 1.0.16 a **stall marks the phase failed, in both directions**: any request or read taking 3s or more
+(`StallSeconds`), anything still hanging at the hard stop, or a download stream that breaks off. Idle time stays in
+elapsed, so the figure under-reads. Stalls log as warnings; the measured figure is still in `ResultJson`.
+Outcomes are stored on `InternetSpeed`: `DownloadOk`,
 `UploadOk`, `UploadErrors`. A failed phase stores its bandwidth as **NULL**. `NULL` in the `*Ok` columns means a
 legacy row and the views treat it as good. `vGigaClearByDay` averages each direction over its own good samples and
 reports `NumDownFailed`/`NumUpFailed` (shown in the daily email). Rows before 2026-11-07 that were hit by the
@@ -98,11 +103,9 @@ protecting.
 
 ## Logging
 
-Serilog to console plus `E:\Logs\BEELINK-1\InternetSpeedTest-.log` — 4 MiB roll, daily, **7 retained**.
+Serilog to console plus `C:\Logs\InternetSpeedTest\InternetSpeedTest-.log` — 4 MiB roll, daily, **7 retained**.
 
-> **The machine name is hard-coded into that path.** Run this on any machine other than BEELINK-1 and the
-> logs still land under `E:\Logs\BEELINK-1\`. Unlike FinRite and EmailerService, nothing derives the
-> folder from `Environment.MachineName`.
+> The path is local (`C:\Logs` on every machine), so PcMaintenance's nightly log review picks it up.
 
 ## Deployment
 

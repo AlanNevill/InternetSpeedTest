@@ -181,7 +181,7 @@ Results are stored in the `dbo.InternetSpeed` table of the **`InternetSpeedTest`
 | PingLow           | real          | Lowest ping (ms)                                                  |
 | ResultUrl         | varchar(2048) | Speedtest.net URL or Cloudflare description                       |
 | ResultJson        | varchar(max)  | Complete JSON response                                            |
-| DownloadOk        | bit, null     | 1 = download good, 0 = failed. NULL = row predates this column    |
+| DownloadOk        | bit, null     | 1 = download good, 0 = failed or under-read. NULL = legacy row    |
 | UploadOk          | bit, null     | 1 = upload good, 0 = failed or under-read. NULL = legacy row      |
 | UploadErrors      | int, null     | Failed upload requests during the test (including retried ones)   |
 | DayNum, HourOfDay, SmallDate | computed | Derived from `ResultDateTime`; `SmallDate` is `yyyy-MM-dd`  |
@@ -202,7 +202,7 @@ Views:
 Logs are written to:
 
 - **Console**: Real-time output during execution
-- **File**: `E:\\Logs\\BEELINK-1\\InternetSpeedTest-{date}.log`
+- **File**: `C:\\Logs\\InternetSpeedTest\\InternetSpeedTest-{date}.log`
 - **Retention**: 7 files, 4MB each, daily rotation
 
 ### Cloudflare Test Logging
@@ -255,8 +255,16 @@ Since 1.0.12:
   warnings, and the request is retried.
 - `Upload completed: ... (N request errors)` shows how many requests failed in that run, and the same count is
   stored in `UploadErrors`.
-- A run is only marked `UploadOk = 0` (speed stored as NULL) if a connection gave up after 5 consecutive
-  failures, or nothing uploaded at all. The log then shows `Upload test FAILED`.
+- A run is marked `UploadOk = 0` (speed stored as NULL) if a connection gave up after 5 consecutive failures
+  or nothing uploaded at all (log: `Upload test FAILED`), or, since 1.0.16, if a connection stalled (log:
+  `Upload test stalled`). A stall is a request taking 3s or more, or still hanging at the hard stop.
+- Since 1.0.16 download is judged the same way (`DownloadOk = 0`): a read taking 3s or more, a stream still
+  hanging at the hard stop, or a stream that breaks off.
+- The discarded figure is still in `ResultJson`.
+- Since 1.0.17 every stall is explained in the log, so `Upload test stalled (0 request errors)` always has a
+  cause above it: `Upload request took 4.2s (threshold 3s) for ConnectionId: 2 ... test at 11.0s` (a slow request
+  that did succeed), `Upload chunk timed out after 10s`, `... was still stalled at the hard stop`, or for
+  download `Download stream N stalled: longest wait 4.2s ... test at 11.0s`.
 - A normal run is about 20-23s for the upload. Anything much longer in the logs predates the fix.
 
 Rows before 2026-11-07 that were hit by the stall are not flagged, except those on 2026-11-07 that were

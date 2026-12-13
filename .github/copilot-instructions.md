@@ -36,7 +36,8 @@ There is no test project. `TimeProvider` is injected for testability if tests ar
 - **`CloudflareSpeedTestService`** — HTTP-based test using `speed.cloudflare.com`. Parallel connections, warmup phase, time-based measurement. Returns an Ookla-compatible JSON DTO so both paths share the same `PersistAsync()` code. Implements `IDisposable` (owns `HttpClient`).
   - **Download and upload are independent phases** (`RunPhaseAsync`): a failure in one must not discard the other. Ping/server-info failure is still fatal for the run.
   - **Upload is resilient to Cloudflare `/__up` stalls/502s**: 10s per-request timeout, retry instead of `break`, a connection gives up after 5 consecutive errors, and the phase is hard-stopped 3s after `TestDurationSeconds`. Do not revert to "first failure ends the connection" or to timing without a hard stop — a hung request then inflates elapsed time and stores a falsely low speed.
-  - Each phase returns `CloudflareSpeedResult { Bandwidth, Ok, Errors }`; the JSON carries a `status` object (`downloadOk`, `uploadOk`, `uploadErrors`) that `PersistAsync()` stores.
+  - **A stall marks the phase failed (download and upload)**: a request or read of 3s or more (`StallSeconds`), anything hanging at the hard stop, or a download stream that breaks off. The idle time would otherwise under-read.
+  - Each phase returns `CloudflareSpeedResult { Bandwidth, Ok, Stalled, Errors }`; the JSON carries a `status` object (`downloadOk`, `uploadOk`, `uploadErrors`) that `PersistAsync()` stores.
 - **`DailyReportBuilder`** — static class building the daily email: `FormatHtml(summary, reportDate)` and `ToPlainText(html)` (uses HtmlAgilityPack). The report date is passed in by the caller; do not recompute it from `DateTime.Today`.
 
 ### Data models (`DataModels/`)
