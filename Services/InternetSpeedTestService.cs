@@ -207,6 +207,10 @@ internal sealed class InternetSpeedTestService(
         await using var db = await popsContextFactory.CreateDbContextAsync( ct );
         await db.internetSpeed.AddAsync( record, ct );
         await db.SaveChangesAsync( ct );
+
+        // Bandwidth is bytes per second. Ookla output is logged nowhere else.
+        logger.LogInformation( "Saved result: download {Download:F1} Mbps, upload {Upload:F1} Mbps, ping {Ping:F1} ms, server {Server}",
+            record.DownLoadBandwidth * 8 / 1e6, record.UploadBandWidth * 8 / 1e6, record.PingLatency, root.Server.Name );
     }
 
     private static string ResolveDailyStatePath(IConfiguration configuration)

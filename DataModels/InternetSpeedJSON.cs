@@ -16,7 +16,7 @@ internal class InternetSpeedJSON
         public int Bandwidth { get; set; }
 
         [JsonPropertyName("bytes")]
-        public int Bytes { get; set; }
+        public long Bytes { get; set; }
 
         [JsonPropertyName("elapsed")]
         public int Elapsed { get; set; }
@@ -161,7 +161,7 @@ internal class InternetSpeedJSON
         public int Bandwidth { get; set; }
 
         [JsonPropertyName("bytes")]
-        public int Bytes { get; set; }
+        public long Bytes { get; set; }
 
         [JsonPropertyName("elapsed")]
         public int Elapsed { get; set; }
