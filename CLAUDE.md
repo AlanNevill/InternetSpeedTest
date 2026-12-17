@@ -60,7 +60,7 @@ while Ookla measured 936 Mbps. Compare `InternetSpeed` rows either side of that 
 are not like for like. `SpeedTest:Executable` is the full path to the winget-installed `speedtest.exe` under the
 task user's profile, so it is specific to BEELINK-1.
 
-`SpeedTest:UseCloudflare` (currently `false`) selects `CloudflareSpeedTestService`, which measures in
+`SpeedTest:UseCloudflare` (currently `false`) set to `true` selects `CloudflareSpeedTestService`, which measures in
 process. Otherwise the app shells out to `SpeedTest:Executable` (`speedtest.exe`) with
 `--accept-license --accept-gdpr --format=json` and parses the JSON. `SpeedTest:LowSpeedWarning` (100.0)
 is the threshold the report highlights.
