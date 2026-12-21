@@ -78,8 +78,9 @@ internal class InternetSpeedJSON
         [JsonPropertyName("id")]
         public required string Id { get; set; }
 
+        /// <summary>Ookla omits this when it cannot upload the result to speedtest.net.</summary>
         [JsonPropertyName("url")]
-        public required string Url { get; set; }
+        public string? Url { get; set; }
 
         [JsonPropertyName("persisted")]
         public bool Persisted { get; set; }
