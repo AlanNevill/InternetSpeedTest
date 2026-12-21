@@ -48,17 +48,50 @@ internal sealed class InternetSpeedTestService(
         }
         else
         {
-            // Resolve command and args from configuration with sane defaults
-            var exe = configuration["SpeedTest:Executable"] ?? "speedtest.exe";
-            var args = configuration["SpeedTest:Arguments"] ?? "--accept-license --accept-gdpr --format=json";
-
-            logger.LogInformation( "Running speed test: {Exe} {Args}", exe, args );
-            output = await RunProcessAsync( exe, args, cancellationToken );
+            try
+            {
+                output = await RunOoklaAsync( cancellationToken );
+            }
+            catch ( Exception ex ) when ( !cancellationToken.IsCancellationRequested )
+            {
+                // Nothing to store, but the daily report check that follows must still run.
+                logger.LogError( ex, "Speed test failed; no result recorded for this run" );
+                return string.Empty;
+            }
         }
 
         await PersistAsync( output, cancellationToken );
 
         return output;
+    }
+
+    /// <summary>
+    /// Run speedtest.exe against the configured server, falling back to its automatic choice if that fails.
+    /// </summary>
+    private async Task<string> RunOoklaAsync(CancellationToken cancellationToken)
+    {
+        // Resolve command and args from configuration with sane defaults
+        var exe = configuration["SpeedTest:Executable"] ?? "speedtest.exe";
+        var args = configuration["SpeedTest:Arguments"] ?? "--accept-license --accept-gdpr --format=json";
+        var serverId = configuration.GetValue<int?>( "SpeedTest:ServerId" );
+
+        if ( serverId is not null )
+        {
+            var pinnedArgs = $"{args} --server-id={serverId}";
+            logger.LogInformation( "Running speed test: {Exe} {Args}", exe, pinnedArgs );
+            try
+            {
+                return await RunProcessAsync( exe, pinnedArgs, cancellationToken );
+            }
+            catch ( InvalidOperationException ex )
+            {
+                logger.LogWarning( "Speed test against server {ServerId} failed; retrying with automatic server selection. {Reason}",
+                    serverId, ex.Message );
+            }
+        }
+
+        logger.LogInformation( "Running speed test: {Exe} {Args}", exe, args );
+        return await RunProcessAsync( exe, args, cancellationToken );
     }
 
     public async Task<bool> RunDailyIfNeededAsync(CancellationToken cancellationToken = default)
@@ -207,6 +240,10 @@ internal sealed class InternetSpeedTestService(
         await using var db = await popsContextFactory.CreateDbContextAsync( ct );
         await db.internetSpeed.AddAsync( record, ct );
         await db.SaveChangesAsync( ct );
+
+        // Bandwidth is bytes per second. Ookla output is logged nowhere else.
+        logger.LogInformation( "Saved result: download {Download:F1} Mbps, upload {Upload:F1} Mbps, ping {Ping:F1} ms, server {Server}",
+            record.DownLoadBandwidth * 8 / 1e6, record.UploadBandWidth * 8 / 1e6, record.PingLatency, root.Server.Name );
     }
 
     private static string ResolveDailyStatePath(IConfiguration configuration)

@@ -197,6 +197,13 @@ Views:
 | `vBT`             | `InternetSpeed` rows with `Id < 46436` (the earlier BT line); not used by the application  |
 | `vGigaClearByDay` | Per-day count, average and standard deviation of download/upload Mbps over good samples, plus `NumDownFailed` and `NumUpFailed`. Read by the daily report |
 
+## Provider history
+
+- **2026-12-17 (1.0.18): switched from Cloudflare to Ookla** (first scheduled Ookla run 23:00), because
+  Cloudflare upload results had become unreliable. Upload figures before and after are not like for like.
+- **2026-12-21 (1.0.19): Ookla pinned to server 59923 (Connect Fibre)** via `SpeedTest:ServerId`, falling back to
+  automatic selection if that run fails. Remove the setting to go back to automatic selection.
+
 ## Logging
 
 Logs are written to:

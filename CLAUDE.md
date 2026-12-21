@@ -53,7 +53,18 @@ fails will repeat its daily work on the next hourly pass.
 
 ### Speed measurement — two implementations
 
-`SpeedTest:UseCloudflare` (currently `true`) selects `CloudflareSpeedTestService`, which measures in
+**Switched from Cloudflare to Ookla on 2026-12-17 (1.0.18); the first scheduled Ookla row is the 23:00 run.**
+Cloudflare `/__up` had marked 15 of 23 upload runs failed that day and runs that passed averaged only 455 Mbps,
+while Ookla measured 936 Mbps. Compare `InternetSpeed` rows either side of that time; Ookla rows have
+`DownloadOk`/`UploadOk` NULL (treated as good) and a speedtest.net `ResultUrl`. Upload figures across the switch
+are not like for like. `SpeedTest:Executable` is the full path to the winget-installed `speedtest.exe` under the
+task user's profile, so it is specific to BEELINK-1.
+
+Since 1.0.19 the Ookla test is pinned to `SpeedTest:ServerId` (59923, Connect Fibre: 0 of 16 runs under 500 Mbps,
+against 9 of 12 for Zzoomm and Hey! Broadband, 2026-12-17 to 21). If that run fails it retries with automatic
+selection. If both fail, an error is logged, no row is written and the daily check still runs.
+
+`SpeedTest:UseCloudflare` (currently `false`) set to `true` selects `CloudflareSpeedTestService`, which measures in
 process. Otherwise the app shells out to `SpeedTest:Executable` (`speedtest.exe`) with
 `--accept-license --accept-gdpr --format=json` and parses the JSON. `SpeedTest:LowSpeedWarning` (100.0)
 is the threshold the report highlights.
