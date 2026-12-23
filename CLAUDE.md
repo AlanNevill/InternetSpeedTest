@@ -64,6 +64,11 @@ Since 1.0.19 the Ookla test is pinned to `SpeedTest:ServerId` (59923, Connect Fi
 against 9 of 12 for Zzoomm and Hey! Broadband, 2026-12-17 to 21). If that run fails it retries with automatic
 selection. If both fail, an error is logged, no row is written and the daily check still runs.
 
+Since 1.0.20 `speedtest.exe` has a **120 s timeout** (`SpeedTest:TimeoutSeconds`): it is killed with its children and
+counts as a failed attempt (so a hung pinned run retries on automatic selection). This matters because the task's
+`MultipleInstances` is `IgnoreNew` with a 72 h limit, so one hung process would silently stop every later hourly run
+(the CLI has been reported spinning at full CPU on network errors).
+
 `SpeedTest:UseCloudflare` (currently `false`) set to `true` selects `CloudflareSpeedTestService`, which measures in
 process. Otherwise the app shells out to `SpeedTest:Executable` (`speedtest.exe`) with
 `--accept-license --accept-gdpr --format=json` and parses the JSON. `SpeedTest:LowSpeedWarning` (100.0)

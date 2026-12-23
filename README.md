@@ -203,6 +203,8 @@ Views:
   Cloudflare upload results had become unreliable. Upload figures before and after are not like for like.
 - **2026-12-21 (1.0.19): Ookla pinned to server 59923 (Connect Fibre)** via `SpeedTest:ServerId`, falling back to
   automatic selection if that run fails. Remove the setting to go back to automatic selection.
+- **2026-12-23 (1.0.20): 120 s timeout on `speedtest.exe`** (`SpeedTest:TimeoutSeconds`), killing a hung test so it
+  cannot block the hourly task.
 
 ## Logging
 

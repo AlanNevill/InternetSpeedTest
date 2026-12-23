@@ -74,6 +74,7 @@ internal sealed class InternetSpeedTestService(
         var exe = configuration["SpeedTest:Executable"] ?? "speedtest.exe";
         var args = configuration["SpeedTest:Arguments"] ?? "--accept-license --accept-gdpr --format=json";
         var serverId = configuration.GetValue<int?>( "SpeedTest:ServerId" );
+        var timeout = TimeSpan.FromSeconds( configuration.GetValue( "SpeedTest:TimeoutSeconds", 120 ) );
 
         if ( serverId is not null )
         {
@@ -81,7 +82,7 @@ internal sealed class InternetSpeedTestService(
             logger.LogInformation( "Running speed test: {Exe} {Args}", exe, pinnedArgs );
             try
             {
-                return await RunProcessAsync( exe, pinnedArgs, cancellationToken );
+                return await RunProcessAsync( exe, pinnedArgs, timeout, cancellationToken );
             }
             catch ( InvalidOperationException ex )
             {
@@ -91,7 +92,7 @@ internal sealed class InternetSpeedTestService(
         }
 
         logger.LogInformation( "Running speed test: {Exe} {Args}", exe, args );
-        return await RunProcessAsync( exe, args, cancellationToken );
+        return await RunProcessAsync( exe, args, timeout, cancellationToken );
     }
 
     public async Task<bool> RunDailyIfNeededAsync(CancellationToken cancellationToken = default)
@@ -146,8 +147,17 @@ internal sealed class InternetSpeedTestService(
         return true;
     }
 
-    private static async Task<string> RunProcessAsync(string fileName, string arguments, CancellationToken ct)
+    /// <summary>
+    /// Run a process to completion. One that outlives <paramref name="timeout"/> is killed with its children and
+    /// reported as a failure: a hung speedtest.exe would otherwise hold the scheduled task, which ignores new
+    /// instances while one is running, and silently stop every later hourly run.
+    /// </summary>
+    private static async Task<string> RunProcessAsync(string fileName, string arguments, TimeSpan timeout, CancellationToken cancellationToken)
     {
+        using var timeoutCts = CancellationTokenSource.CreateLinkedTokenSource( cancellationToken );
+        timeoutCts.CancelAfter( timeout );
+        var ct = timeoutCts.Token;
+
         using var process = new Process
         {
             StartInfo = new ProcessStartInfo
@@ -178,10 +188,19 @@ internal sealed class InternetSpeedTestService(
             try { if ( !process.HasExited ) process.Kill( true ); } catch { /* ignored */ }
         } );
 
-        await process.WaitForExitAsync( ct );
+        string stdOut, stdErr;
+        try
+        {
+            await process.WaitForExitAsync( ct );
 
-        var stdOut = await stdOutTask;
-        var stdErr = await stdErrTask;
+            stdOut = await stdOutTask;
+            stdErr = await stdErrTask;
+        }
+        catch ( OperationCanceledException ) when ( !cancellationToken.IsCancellationRequested )
+        {
+            // Our own timeout, not a shutdown request. The registration above has already killed the process.
+            throw new InvalidOperationException( $"Speed test timed out after {timeout.TotalSeconds:F0}s and was killed" );
+        }
 
         // Check exit code and return stdOut or throw
         return process.ExitCode != 0
