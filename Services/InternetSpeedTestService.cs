@@ -39,6 +39,9 @@ internal sealed class InternetSpeedTestService(
         // Check if we should use Cloudflare instead of Ookla
         var useCloudflare = configuration.GetValue<bool>( "SpeedTest:UseCloudflare", false );
 
+        // Results saved to disk by earlier runs whose database write failed.
+        await ReplayPendingAsync( cancellationToken );
+
         string output;
         if ( useCloudflare )
         {
@@ -60,9 +63,71 @@ internal sealed class InternetSpeedTestService(
             }
         }
 
-        await PersistAsync( output, cancellationToken );
+        try
+        {
+            await PersistAsync( output, cancellationToken );
+        }
+        catch ( Exception ex ) when ( !cancellationToken.IsCancellationRequested )
+        {
+            // The measurement is good; keep it for the next run rather than losing it and crashing.
+            logger.LogError( ex, "Could not save the result to the database; keeping it for the next run" );
+            await SavePendingAsync( output );
+        }
 
         return output;
+    }
+
+    private string PendingDirectory => Path.Combine( Path.GetDirectoryName( _dailyStatePath ) ?? AppContext.BaseDirectory, "pending" );
+
+    private async Task SavePendingAsync(string json)
+    {
+        try
+        {
+            Directory.CreateDirectory( PendingDirectory );
+            var path = Path.Combine( PendingDirectory, $"{DateTime.UtcNow:yyyyMMddHHmmssfff}.json" );
+            await File.WriteAllTextAsync( path, json );
+            logger.LogWarning( "Result saved to {Path} and will be stored by a later run", path );
+        }
+        catch ( Exception ex )
+        {
+            logger.LogError( ex, "Could not save the result to disk either; this run's result is lost" );
+        }
+    }
+
+    /// <summary>
+    /// Store results left in the pending folder, oldest first. Stops at the first failure (the database is
+    /// probably still down) and leaves the remaining files for the next run.
+    /// </summary>
+    private async Task ReplayPendingAsync(CancellationToken ct)
+    {
+        string[] files;
+        try
+        {
+            if ( !Directory.Exists( PendingDirectory ) ) return;
+            files = Directory.GetFiles( PendingDirectory, "*.json" );
+        }
+        catch ( Exception ex )
+        {
+            logger.LogWarning( ex, "Could not list pending results" );
+            return;
+        }
+
+        Array.Sort( files, StringComparer.Ordinal );
+        foreach ( var file in files )
+        {
+            try
+            {
+                var json = await File.ReadAllTextAsync( file, ct );
+                await PersistAsync( json, ct );
+                File.Delete( file );
+                logger.LogInformation( "Stored pending result {File}", Path.GetFileName( file ) );
+            }
+            catch ( Exception ex ) when ( !ct.IsCancellationRequested )
+            {
+                logger.LogWarning( ex, "Could not store pending result {File}; leaving it and the rest for the next run", Path.GetFileName( file ) );
+                return;
+            }
+        }
     }
 
     /// <summary>

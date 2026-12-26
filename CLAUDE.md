@@ -69,6 +69,8 @@ counts as a failed attempt (so a hung pinned run retries on automatic selection)
 `MultipleInstances` is `IgnoreNew` with a 72 h limit, so one hung process would silently stop every later hourly run
 (the CLI has been reported spinning at full CPU on network errors).
 
+Since 1.0.21, if the database save fails (25 Dec 2026: SQL pre-login timeouts while the whole PC was starved), the result JSON is written to a `pending` folder beside `daily-state.json` instead of crashing, and the next run stores pending files first, oldest first, keeping the original timestamp. It stops at the first failure and keeps the rest.
+
 `SpeedTest:UseCloudflare` (currently `false`) set to `true` selects `CloudflareSpeedTestService`, which measures in
 process. Otherwise the app shells out to `SpeedTest:Executable` (`speedtest.exe`) with
 `--accept-license --accept-gdpr --format=json` and parses the JSON. `SpeedTest:LowSpeedWarning` (100.0)
